@@ -12,6 +12,8 @@ class DocumentService
 
     private const TORGİ_FILE_URL = 'https://torgi.gov.ru/new/file-store/v1/';
 
+    private const IMAGE_URL = 'https://torgi.gov.ru/new/image-preview/v1/';
+
     private const OFFICE_EXTENSIONS = [
         'docx', 'doc', 'xlsx', 'xls', 'pptx', 'ppt',
         'odt', 'ods', 'odp', 'rtf', 'csv', 'txt',
@@ -99,6 +101,59 @@ class DocumentService
         } catch (\Exception $e) {
             Log::error('Document download exception', [
                 'file_id' => $fileId,
+                'message' => $e->getMessage(),
+            ]);
+
+            return null;
+        }
+    }
+
+    /**
+     * Get a lot image for preview — downloads from torgi.gov.ru and caches locally.
+     * Cached files are named by image id so cleanup can remove them with the lot.
+     */
+    public function getImageForPreview(string $imageId, ?string $resize = null): ?string
+    {
+        if (! preg_match('/^[A-Za-z0-9_-]+$/', $imageId)) {
+            return null;
+        }
+
+        if ($resize !== null && ! preg_match('/^\d+x\d+!?$/', $resize)) {
+            $resize = null;
+        }
+
+        $storagePath = $this->getStoragePath();
+        $variant = $resize ?? 'original';
+        $localPath = $storagePath.'/'.$imageId.'.'.$variant.'.image';
+
+        if (File::exists($localPath)) {
+            return $localPath;
+        }
+
+        try {
+            $params = ['disposition' => 'inline'];
+            if ($resize !== null) {
+                $params['resize'] = $resize;
+            }
+
+            $response = Http::timeout(30)->withOptions(['verify' => false])->get(self::IMAGE_URL.$imageId, $params);
+
+            if ($response->failed() || $response->body() === '') {
+                Log::error('Image download failed', [
+                    'image_id' => $imageId,
+                    'status' => $response->status(),
+                ]);
+
+                return null;
+            }
+
+            File::makeDirectory($storagePath, 0755, true, true);
+            File::put($localPath, $response->body());
+
+            return $localPath;
+        } catch (\Exception $e) {
+            Log::error('Image download exception', [
+                'image_id' => $imageId,
                 'message' => $e->getMessage(),
             ]);
 

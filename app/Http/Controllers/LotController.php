@@ -13,6 +13,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\View\View;
+use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class LotController extends Controller
@@ -28,7 +29,16 @@ class LotController extends Controller
         $etps = Etp::orderBy('order')->get();
         $yandexApiKey = config('services.yandex.maps_api_key', '');
 
-        return view('lots.index', compact('etps', 'yandexApiKey'));
+        $nspdBaseLayers = [];
+        foreach (NspdService::BASE_LAYERS as $key => $layer) {
+            $nspdBaseLayers[] = [
+                'id' => $key,
+                'name' => $layer['name'],
+                'maxzoom' => $layer['maxzoom'],
+            ];
+        }
+
+        return view('lots.index', compact('etps', 'yandexApiKey', 'nspdBaseLayers'));
     }
 
     public function fetchLots(Request $request): JsonResponse
@@ -436,6 +446,72 @@ class LotController extends Controller
         $lot->update(['custom_address' => $value !== null && trim($value) !== '' ? trim($value) : null]);
 
         return response()->json(['success' => true]);
+    }
+
+    /**
+     * Proxy a lot image from torgi.gov.ru with local caching.
+     */
+    public function image(Request $request, string $id): StreamedResponse
+    {
+        $resize = $request->query('resize');
+        $imagePath = $this->documentService->getImageForPreview($id, is_string($resize) ? $resize : null);
+
+        if (! $imagePath || ! file_exists($imagePath)) {
+            abort(404, 'Изображение не найдено');
+        }
+
+        $mimeType = $this->documentService->getMimeType($imagePath);
+
+        return response()->stream(function () use ($imagePath) {
+            readfile($imagePath);
+        }, 200, [
+            'Content-Type' => $mimeType,
+            'Cache-Control' => 'public, max-age=86400',
+        ]);
+    }
+
+    /**
+     * Proxy a base map tile from the NSPD tile service.
+     */
+    public function nspdBaseTile(Request $request, string $layer, int $zoom, int $x, int $y): Response
+    {
+        $tile = $this->nspdService->getBaseTile($layer, $zoom, $x, $y);
+
+        if (! $tile) {
+            abort(404, 'Тайл НСПД недоступен');
+        }
+
+        return response($tile['body'], 200, [
+            'Content-Type' => $tile['content_type'],
+            'Cache-Control' => 'public, max-age=86400',
+        ]);
+    }
+
+    /**
+     * Proxy cadastral map tiles from the NSPD WMS service.
+     */
+    public function nspdWms(Request $request): Response
+    {
+        $validated = $request->validate([
+            'bbox' => ['required', 'string', 'regex:/^-?\d+(\.\d+)?(,-?\d+(\.\d+)?){3}$/'],
+            'width' => 'nullable|integer|min:1|max:2048',
+            'height' => 'nullable|integer|min:1|max:2048',
+        ]);
+
+        $tile = $this->nspdService->getWmsTile(
+            $validated['bbox'],
+            (int) ($validated['width'] ?? 256),
+            (int) ($validated['height'] ?? 256),
+        );
+
+        if (! $tile) {
+            abort(502, 'Слой НСПД недоступен');
+        }
+
+        return response($tile['body'], 200, [
+            'Content-Type' => $tile['content_type'],
+            'Cache-Control' => 'public, max-age=86400',
+        ]);
     }
 
     /**

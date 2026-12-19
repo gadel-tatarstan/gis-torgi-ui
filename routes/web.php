@@ -18,5 +18,10 @@ Route::put('/api/lots/{id}/market-price', [LotController::class, 'saveMarketPric
 Route::put('/api/lots/{id}/custom-address', [LotController::class, 'saveCustomAddress'])->name('lots.save-custom-address');
 Route::get('/api/download-file', [LotController::class, 'downloadFile'])->name('lots.download-file');
 Route::get('/api/preview-file', [LotController::class, 'previewFile'])->name('lots.preview-file');
+Route::get('/api/image/{id}', [LotController::class, 'image'])->where('id', '[A-Za-z0-9_-]+')->name('lots.image');
+Route::get('/api/nspd/base-tile/{layer}/{z}/{x}/{y}', [LotController::class, 'nspdBaseTile'])
+    ->where(['layer' => '[a-z0-9-]+', 'z' => '\d+', 'x' => '\d+', 'y' => '\d+'])
+    ->name('lots.nspd-base-tile');
+Route::get('/api/nspd/wms', [LotController::class, 'nspdWms'])->name('lots.nspd-wms');
 Route::get('/settings', [LotController::class, 'settings'])->name('lots.settings');
 Route::post('/settings', [LotController::class, 'saveSettings'])->name('lots.save-settings');

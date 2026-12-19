@@ -77,6 +77,12 @@ class CleanupOldLots extends Command
             }
         }
 
+        foreach ($lot->lot_images ?? [] as $imageId) {
+            if (is_string($imageId)) {
+                $fileIds[] = $imageId;
+            }
+        }
+
         return array_unique($fileIds);
     }
 

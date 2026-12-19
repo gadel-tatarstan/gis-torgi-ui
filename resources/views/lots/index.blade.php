@@ -130,7 +130,7 @@
                                 <!-- Thumbnail -->
                                 <div class="w-20 h-20 shrink-0 bg-gray-100 relative cursor-pointer rounded-l-lg overflow-hidden">
                                     <template x-if="lot.lot_images && lot.lot_images.length > 0">
-                                        <img :src="'https://torgi.gov.ru/new/image-preview/v1/' + lot.lot_images[0] + '?disposition=inline&resize=600x600!'"
+                                        <img :src="'/api/image/' + lot.lot_images[0] + '?resize=600x600!'"
                                              class="w-full h-full object-cover" loading="lazy"
                                              @@error="$event.target.style.display='none'">
                                     </template>
@@ -323,7 +323,7 @@
                                     <div class="swiper-wrapper">
                                         <template x-for="(img, idx) in selectedLot.lot_images" :key="idx">
                                             <div class="swiper-slide">
-                                                <img :src="'https://torgi.gov.ru/new/image-preview/v1/' + img + '?disposition=inline'"
+                                                <img :src="'/api/image/' + img"
                                                      class="w-full h-full object-contain bg-gray-100" loading="lazy">
                                             </div>
                                         </template>
@@ -411,12 +411,12 @@
                                        class="text-gray-400 hover:text-gray-600 transition">
                                         <img src="{{ asset('Avito_logo.svg') }}" class="w-14 h-14" alt="Avito">
                                     </a>
-                                    <a x-show="lotPolygon && lotPolygon.center_lat && lotPolygon.center_lon" :href="'https://www.cian.ru/map/?center=' + lotPolygon.center_lat + '%2C' + lotPolygon.center_lon + '&deal_type=sale&engine_version=2&object_type[0]=3&offer_type=suburban&zoom=15'"
+                                    <a x-show="lotPolygon && lotPolygon.center_lat && lotPolygon.center_lon" :href="lotPolygon ? 'https://www.cian.ru/map/?center=' + lotPolygon.center_lat + '%2C' + lotPolygon.center_lon + '&deal_type=sale&engine_version=2&object_type[0]=3&offer_type=suburban&zoom=15' : '#'"
                                        target="_blank" rel="noopener"
                                        class="text-gray-400 hover:text-gray-600 transition">
                                         <img src="{{ asset('cian.svg') }}" class="w-14 h-10 -mt-[5px]" alt="ЦИАН">
                                     </a>
-                                    <a x-show="lotPolygon && lotPolygon.center_lat && lotPolygon.center_lon" :href="(() => { const lat = lotPolygon.center_lat, lon = lotPolygon.center_lon; const dlat = 0.005, dlon = 0.015; return 'https://domclick.ru/search/on-map?deal_type=sale&category=living&offer_type=lot&sw=' + (lat - dlat) + '%2C' + (lon - dlon) + '&ne=' + (lat + dlat) + '%2C' + (lon + dlon); })()"
+                                    <a x-show="lotPolygon && lotPolygon.center_lat && lotPolygon.center_lon" :href="(() => { if (!lotPolygon) return '#'; const lat = lotPolygon.center_lat, lon = lotPolygon.center_lon; const dlat = 0.005, dlon = 0.015; return 'https://domclick.ru/search/on-map?deal_type=sale&category=living&offer_type=lot&sw=' + (lat - dlat) + '%2C' + (lon - dlon) + '&ne=' + (lat + dlat) + '%2C' + (lon + dlon); })()"
                                        target="_blank" rel="noopener"
                                        class="text-gray-400 hover:text-gray-600 transition">
                                         <img src="{{ asset('domclick-logo.svg') }}" class="h-5 w-auto" alt="ДомКлик">
@@ -498,23 +498,38 @@
 
                         <div x-show="activeTab === 'google'" class="map-container border border-t-0 border-gray-200 rounded-b-xl">
                             <iframe x-show="lotPolygon && lotPolygon.center_lat && lotPolygon.center_lon"
-                                    :src="'https://www.google.com/maps/embed/v1/place?key=AIzaSyBFw0Qbyq9zTFTd-tUY6dZWTgaQzuU17R8&q=' + lotPolygon.center_lat + ',' + lotPolygon.center_lon + '&zoom=18&maptype=satellite'"
+                                    :src="lotPolygon ? 'https://www.google.com/maps/embed/v1/place?key=AIzaSyBFw0Qbyq9zTFTd-tUY6dZWTgaQzuU17R8&q=' + lotPolygon.center_lat + ',' + lotPolygon.center_lon + '&zoom=18&maptype=satellite' : ''"
                                     class="w-full h-full border-0" allowfullscreen loading="lazy"></iframe>
                             <div x-show="!lotPolygon || !lotPolygon.center_lat || !lotPolygon.center_lon" class="w-full h-full flex items-center justify-center text-gray-400">Координаты не определены</div>
                         </div>
                         <div x-show="activeTab === 'yandex'" class="map-container border border-t-0 border-gray-200 rounded-b-xl relative">
                             <div id="yandex-map" style="width:100%;height:100%;"></div>
                             <a x-show="lotPolygon && lotPolygon.center_lat && lotPolygon.center_lon"
-                               :href="'https://yandex.ru/maps/?ll=' + lotPolygon.center_lon + '%2C' + lotPolygon.center_lat + '&z=18&l=sat%2Cskl'"
+                               :href="lotPolygon ? 'https://yandex.ru/maps/?ll=' + lotPolygon.center_lon + '%2C' + lotPolygon.center_lat + '&z=18&l=sat%2Cskl' : '#'"
                                target="_blank" rel="noopener"
                                class="absolute top-2 left-2 z-10 inline-flex items-center gap-1.5 px-3 py-1.5 bg-yellow-400 hover:bg-yellow-500 text-black text-xs font-semibold rounded-lg shadow-sm transition-colors">
                                 <span class="material-icons-outlined text-sm">open_in_new</span>
                                 Открыть в Яндекс.Картах
                             </a>
                         </div>
-                        <div x-show="activeTab === 'nspd'" class="map-container border border-t-0 border-gray-200 rounded-b-xl">
-                            <iframe x-show="lotPolygon" :src="nspdIframeUrl" class="w-full h-full border-0" allowfullscreen loading="lazy"></iframe>
-                            <div x-show="!lotPolygon" class="w-full h-full flex items-center justify-center text-gray-400">Полигон не загружен</div>
+                        <div x-show="activeTab === 'nspd'" class="map-container border border-t-0 border-gray-200 rounded-b-xl relative">
+                            <div id="nspd-map" class="w-full h-full"></div>
+                            <div class="absolute top-2 left-2 z-10 flex flex-col items-start gap-2">
+                                <select x-model="nspdBaseLayer" @change="applyNspdBaseLayer()"
+                                        class="text-xs bg-white/95 border border-gray-300 rounded-lg px-2 py-1.5 shadow-sm text-gray-700 focus:outline-none focus:ring-1 focus:ring-blue-400">
+                                    <template x-for="layer in nspdBaseLayers" :key="layer.id">
+                                        <option :value="layer.id" x-text="layer.name"></option>
+                                    </template>
+                                </select>
+                                <a x-show="lotPolygon && lotPolygon.mercator_x && lotPolygon.mercator_y"
+                                   :href="lotPolygon ? 'https://nspd.gov.ru/cadastral-price/search?zoom=18&coordinate_x=' + lotPolygon.mercator_x + '&coordinate_y=' + lotPolygon.mercator_y + '&baseLayerId=36344' : '#'"
+                                   target="_blank" rel="noopener"
+                                   class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-yellow-400 hover:bg-yellow-500 text-black text-xs font-semibold rounded-lg shadow-sm transition-colors">
+                                    <span class="material-icons-outlined text-sm">open_in_new</span>
+                                    Открыть в НСПД
+                                </a>
+                            </div>
+                            <div x-show="!lotPolygon" class="absolute inset-0 flex items-center justify-center text-gray-400">Полигон не загружен</div>
                         </div>
                     </div>
 
@@ -598,14 +613,11 @@ function lotApp() {
         countdownIntervals: {},
         terrainMap: null,
         yandexMap: null,
+        nspdMap: null,
+        nspdBaseLayers: [{ id: 'esri', name: 'Esri (спутник)', maxzoom: 19 }, ...@js($nspdBaseLayers)],
+        nspdBaseLayer: 'ortho2000',
         yandexApiKey: '{{ $yandexApiKey }}',
 
-        get nspdIframeUrl() {
-            if (!this.lotPolygon || !this.lotPolygon.mercator_x || !this.lotPolygon.mercator_y) return '';
-            const mx = this.lotPolygon.mercator_x;
-            const my = this.lotPolygon.mercator_y;
-            return 'https://nspd.gov.ru/cadastral-price/search?zoom=18&coordinate_x=' + mx + '&coordinate_y=' + my + '&baseLayerId=36344';
-        },
         mapsInitialized: false,
 
         tabLabels: {
@@ -719,10 +731,16 @@ function lotApp() {
                 try { this.yandexMap.remove(); } catch (e) {}
                 this.yandexMap = null;
             }
+            if (this.nspdMap) {
+                try { this.nspdMap.remove(); } catch (e) {}
+                this.nspdMap = null;
+            }
             const terrainEl = document.getElementById('terrain-map');
             const yandexEl = document.getElementById('yandex-map');
+            const nspdEl = document.getElementById('nspd-map');
             if (terrainEl) terrainEl._mapInit = false;
             if (yandexEl) yandexEl._mapInit = false;
+            if (nspdEl) nspdEl._mapInit = false;
         },
 
         parseDetailData(detail) {
@@ -777,6 +795,9 @@ function lotApp() {
                 } else if (tab === 'yandex' && this.yandexMap) {
                     this.yandexMap.resize();
                     this.yandexMap.flyTo({ center: center, zoom: 17, duration: 800 });
+                } else if (tab === 'nspd' && this.nspdMap) {
+                    this.nspdMap.resize();
+                    this.nspdMap.flyTo({ center: center, zoom: 17, duration: 800 });
                 } else {
                     this.initMaps();
                 }
@@ -795,6 +816,8 @@ function lotApp() {
                 this.initTerrainMap(center, this.lotPolygon);
             } else if (this.activeTab === 'yandex' && !this.yandexMap) {
                 this.initYandexMap(center, this.lotPolygon);
+            } else if (this.activeTab === 'nspd' && !this.nspdMap) {
+                this.initNspdMap(center, this.lotPolygon);
             }
         },
 
@@ -970,6 +993,84 @@ function lotApp() {
                 console.warn('Failed to init yandex map:', e.message);
                 container._mapInit = false;
             }
+        },
+
+        async initNspdMap(center, polygon) {
+            const container = document.getElementById('nspd-map');
+            if (!container || container._mapInit) return;
+            container._mapInit = true;
+
+            try {
+                if (!window.maplibregl) {
+                    await this.loadMapLibre();
+                }
+                const maplibregl = window.maplibregl;
+
+                this.nspdMap = new maplibregl.Map({
+                    container: 'nspd-map',
+                    center: center,
+                    zoom: 17,
+                    style: {
+                        version: 8,
+                        sources: {
+                            'nspd-cadastre': {
+                                type: 'raster',
+                                tiles: ['/api/nspd/wms?bbox={bbox-epsg-3857}&width=512&height=512'],
+                                tileSize: 512,
+                                maxzoom: 19,
+                            },
+                        },
+                        layers: [
+                            {
+                                id: 'nspd-cadastre-layer',
+                                type: 'raster',
+                                source: 'nspd-cadastre',
+                            },
+                        ],
+                    },
+                });
+
+                this.nspdMap.addControl(new maplibregl.NavigationControl(), 'top-right');
+                this.nspdMap.addControl(new maplibregl.FullscreenControl(), 'top-right');
+
+                this.nspdMap.on('load', () => {
+                    this.applyNspdBaseLayer();
+                    if (polygon && polygon.coordinates) {
+                        this.drawPolygon(this.nspdMap, polygon.coordinates, 'nspd-polygon');
+                    }
+                });
+
+                this.nspdMap.on('error', (e) => {
+                    console.warn('NSPD map error:', e.error?.message || e.message);
+                });
+            } catch (e) {
+                console.warn('Failed to init NSPD map:', e.message);
+                container._mapInit = false;
+            }
+        },
+
+        applyNspdBaseLayer() {
+            if (!this.nspdMap) return;
+            const map = this.nspdMap;
+            if (map.getLayer('nspd-base-layer')) map.removeLayer('nspd-base-layer');
+            if (map.getSource('nspd-base')) map.removeSource('nspd-base');
+            if (!this.nspdBaseLayer) return;
+            const selected = this.nspdBaseLayers.find(layer => layer.id === this.nspdBaseLayer);
+            const isEsri = this.nspdBaseLayer === 'esri';
+            map.addSource('nspd-base', {
+                type: 'raster',
+                tiles: [isEsri
+                    ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
+                    : '/api/nspd/base-tile/' + this.nspdBaseLayer + '/{z}/{x}/{y}'],
+                tileSize: 256,
+                maxzoom: selected ? selected.maxzoom : 18,
+                attribution: isEsri ? 'Tiles &copy; Esri' : '',
+            });
+            map.addLayer({
+                id: 'nspd-base-layer',
+                type: 'raster',
+                source: 'nspd-base',
+            }, 'nspd-cadastre-layer');
         },
 
         drawPolygon(map, coordinates, layerId) {
@@ -1216,7 +1317,7 @@ function lotApp() {
             if (this._isArchiveFile(doc)) {
                 window.location.href = this._getDirectTorgiUrl(doc);
             } else if (this._isImageFile(doc)) {
-                window.open('https://torgi.gov.ru/new/image-preview/v1/' + doc.fileId + '?disposition=inline', '_blank');
+                window.open('/api/image/' + doc.fileId, '_blank');
             } else {
                 this.openDocPreview(doc);
             }
