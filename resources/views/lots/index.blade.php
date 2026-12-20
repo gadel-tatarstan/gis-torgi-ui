@@ -142,7 +142,7 @@
                                     <!-- YouGile Badge -->
                                     <template x-if="lot.on_board">
                                         <div class="yougile-badge z-10">
-                                            <img src="{{ asset('yougile2.avif') }}" alt="YouGile" class="w-full h-full object-cover">
+                                            <img src="{{ asset('yougile2.png') }}" alt="YouGile" class="w-full h-full object-cover">
                                         </div>
                                     </template>
                                     <!-- Viewed Badge -->

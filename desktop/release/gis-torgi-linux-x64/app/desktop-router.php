@@ -20,6 +20,23 @@ if (! is_string($dataDir) || $dataDir === '') {
 $storagePath = $dataDir.'/storage';
 $dbPath = $dataDir.'/database.sqlite';
 
+// Invalidate compiled Blade views when the app's templates change,
+// so desktop users always get the current UI after an app update.
+$viewsDir = $storagePath.'/framework/views';
+if (! is_dir($viewsDir)) {
+    @mkdir($viewsDir, 0777, true);
+}
+$templateMarker = $desktopRoot.'/resources/views/lots/index.blade.php';
+$markerFile = $viewsDir.'/.template-mtime';
+$currentMtime = is_file($templateMarker) ? (string) filemtime($templateMarker) : '';
+$storedMtime = is_file($markerFile) ? trim((string) file_get_contents($markerFile)) : '';
+if ($currentMtime !== '' && $currentMtime !== $storedMtime) {
+    foreach (glob($viewsDir.'/*.php') ?: [] as $cachedView) {
+        @unlink($cachedView);
+    }
+    @file_put_contents($markerFile, $currentMtime);
+}
+
 $directories = [
     $storagePath.'/app/documents',
     $storagePath.'/app/private',
