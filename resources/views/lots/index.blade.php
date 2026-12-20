@@ -446,8 +446,8 @@
                                         <button @click.stop="handleFileClick(doc)"
                                                 class="text-sm truncate text-left text-blue-600 hover:underline transition"
                                                 x-text="doc.fileName"></button>
-                                        <a :href="'https://torgi.gov.ru/new/file-store/v1/' + doc.fileId"
-                                           @click.stop
+                                        <a :href="getDownloadUrl(doc)"
+                                           @click.prevent.stop="downloadDoc(doc)"
                                            class="text-gray-400 hover:text-gray-600 shrink-0 ml-1"
                                            title="Скачать оригинал">
                                             <span class="material-icons-outlined text-sm">download</span>
@@ -468,8 +468,8 @@
                                         <button @click.stop="handleFileClick(doc)"
                                                 class="text-sm truncate text-left text-blue-600 hover:underline transition"
                                                 x-text="doc.fileName"></button>
-                                        <a :href="'https://torgi.gov.ru/new/file-store/v1/' + doc.fileId"
-                                           @click.stop
+                                        <a :href="getDownloadUrl(doc)"
+                                           @click.prevent.stop="downloadDoc(doc)"
                                            class="text-gray-400 hover:text-gray-600 shrink-0 ml-1"
                                            title="Скачать оригинал">
                                             <span class="material-icons-outlined text-sm">download</span>
@@ -483,7 +483,7 @@
                     <!-- Maps Tabs -->
                     <div class="px-4 pb-4">
                         <div class="flex border-b border-gray-200 overflow-x-auto">
-                            <template x-for="tab in ['google', 'terrain', 'yandex', 'nspd']" :key="tab">
+                            <template x-for="tab in ['nspd', 'terrain', 'yandex', 'google']" :key="tab">
                                 <button @click="switchTab(tab)"
                                         :class="{ 'tab-active': activeTab === tab }"
                                         class="px-4 py-2.5 text-sm font-medium text-gray-500 hover:text-gray-700 whitespace-nowrap transition">
@@ -584,6 +584,38 @@
         </div>
     </div>
 
+    <!-- Download Progress -->
+    <div x-show="downloads.length > 0" x-cloak
+         class="fixed bottom-4 right-4 z-[70] w-80 max-w-[calc(100vw-2rem)] bg-white rounded-xl shadow-2xl border border-gray-200 p-3 space-y-3">
+        <template x-for="dl in downloads" :key="dl.id">
+            <div>
+                <div class="flex items-center gap-2">
+                    <span class="material-icons-outlined text-lg shrink-0"
+                          :class="dl.status === 'error' ? 'text-red-500' : (dl.status === 'done' ? 'text-green-600' : 'text-blue-600')"
+                          x-text="dl.status === 'done' ? 'check_circle' : (dl.status === 'error' ? 'error_outline' : (dl.status === 'saving' ? 'save' : 'download'))"></span>
+                    <span class="text-sm font-medium text-gray-800 truncate flex-1" x-text="dl.name"></span>
+                </div>
+                <div x-show="dl.status === 'downloading' || dl.status === 'saving'" class="mt-2 w-full h-2 bg-gray-100 rounded-full overflow-hidden">
+                    <div class="h-full rounded-full transition-all"
+                         :class="dl.status === 'saving' ? 'bg-blue-600 animate-pulse' : (dl.total ? 'bg-blue-600' : 'bg-blue-600 animate-pulse')"
+                         :style="'width: ' + (dl.total && dl.loaded ? Math.min(100, Math.round((dl.loaded / dl.total) * 100)) + '%' : '100%')"></div>
+                </div>
+                <div class="mt-1 text-[11px] text-gray-500 truncate"
+                     x-text="dl.status === 'saving' ? 'Сохранение на диск…' : (dl.status === 'error' ? dl.error : dl.sizeText)"></div>
+                <div x-show="dl.status === 'done'" class="mt-2 flex gap-2">
+                    <button @click="openSavedFile(dl.id)"
+                            class="flex-1 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg px-3 py-1.5 transition">
+                        Открыть файл
+                    </button>
+                    <button @click="openSavedFolder(dl.id)"
+                            class="flex-1 text-xs font-medium text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-lg px-3 py-1.5 transition">
+                        Открыть папку
+                    </button>
+                </div>
+            </div>
+        </template>
+    </div>
+
 </div>
 @endsection
 
@@ -604,11 +636,12 @@ function lotApp() {
         sidebarOpen: false,
         selectedLot: null,
         openDropdown: null,
-        activeTab: 'google',
+        activeTab: 'nspd',
         lotPolygon: null,
         previewDoc: null,
         previewImageUrl: null,
         previewImageName: '',
+        downloads: [],
         openDropdownId: null,
         countdownIntervals: {},
         terrainMap: null,
@@ -616,6 +649,7 @@ function lotApp() {
         nspdMap: null,
         nspdBaseLayers: [{ id: 'esri', name: 'Esri (спутник)', maxzoom: 19 }, ...@js($nspdBaseLayers)],
         nspdBaseLayer: 'ortho2000',
+        libreOfficeAvailable: @js($libreOfficeAvailable),
         yandexApiKey: '{{ $yandexApiKey }}',
 
         mapsInitialized: false,
@@ -639,6 +673,13 @@ function lotApp() {
         now: Date.now(),
 
         init() {
+            window.addEventListener('message', (event) => {
+                const data = event.data;
+                if (!data || typeof data !== 'object' || data.type !== 'save-file-done') {
+                    return;
+                }
+                this.onDownloadFinished(data);
+            });
             this.loadLots(1);
             setInterval(() => { this.now = Date.now(); }, 1000);
         },
@@ -685,7 +726,7 @@ function lotApp() {
         async openLotModal(lot) {
             document.body.style.overflow = 'hidden';
             this.selectedLot = { ...lot };
-            this.activeTab = 'google';
+            this.activeTab = 'nspd';
             this.lotPolygon = null;
             this.mapsInitialized = false;
 
@@ -783,28 +824,25 @@ function lotApp() {
         async switchTab(tab) {
             this.activeTab = tab;
             await this.$nextTick();
-            if (this.selectedLot) {
-                const lat = this.selectedLot.lat;
-                const lon = this.selectedLot.lon;
-                if (!lat || !lon) return;
-                const center = this.lotPolygon ? this.calculatePolygonCenter(this.lotPolygon.coordinates) : [lon, lat];
+            if (!this.selectedLot) return;
+            const lat = this.selectedLot.lat;
+            const lon = this.selectedLot.lon;
+            if (!lat || !lon) return;
+            const center = this.lotPolygon ? this.calculatePolygonCenter(this.lotPolygon.coordinates) : [lon, lat];
 
-                if (tab === 'terrain' && this.terrainMap) {
-                    this.terrainMap.resize();
-                    this.terrainMap.flyTo({ center: center, zoom: 17, pitch: 70, duration: 800 });
-                } else if (tab === 'yandex' && this.yandexMap) {
-                    this.yandexMap.resize();
-                    this.yandexMap.flyTo({ center: center, zoom: 17, duration: 800 });
-                } else if (tab === 'nspd' && this.nspdMap) {
-                    this.nspdMap.resize();
-                    this.nspdMap.flyTo({ center: center, zoom: 17, duration: 800 });
-                } else {
-                    this.initMaps();
-                }
+            await this.initMaps();
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+
+            const map = tab === 'terrain' ? this.terrainMap : tab === 'yandex' ? this.yandexMap : tab === 'nspd' ? this.nspdMap : null;
+            if (map) {
+                map.resize();
+                const options = { center: center, zoom: 17, duration: 800 };
+                if (tab === 'terrain') options.pitch = 70;
+                map.flyTo(options);
             }
         },
 
-        initMaps() {
+        async initMaps() {
             if (!this.selectedLot) return;
             const lat = this.selectedLot.lat;
             const lon = this.selectedLot.lon;
@@ -813,11 +851,11 @@ function lotApp() {
             const center = this.lotPolygon ? this.calculatePolygonCenter(this.lotPolygon.coordinates) : [lon, lat];
 
             if (this.activeTab === 'terrain' && !this.terrainMap) {
-                this.initTerrainMap(center, this.lotPolygon);
+                await this.initTerrainMap(center, this.lotPolygon);
             } else if (this.activeTab === 'yandex' && !this.yandexMap) {
-                this.initYandexMap(center, this.lotPolygon);
+                await this.initYandexMap(center, this.lotPolygon);
             } else if (this.activeTab === 'nspd' && !this.nspdMap) {
-                this.initNspdMap(center, this.lotPolygon);
+                await this.initNspdMap(center, this.lotPolygon);
             }
         },
 
@@ -880,6 +918,12 @@ function lotApp() {
                     maxZoom: 18,
                 });
 
+                requestAnimationFrame(() => {
+                    if (this.terrainMap) {
+                        this.terrainMap.resize();
+                    }
+                });
+
                 this.terrainMap.addControl(
                     new maplibregl.NavigationControl({
                         visualizePitch: true,
@@ -899,6 +943,7 @@ function lotApp() {
                 this.terrainMap.addControl(new maplibregl.FullscreenControl(), 'top-right');
 
                 this.terrainMap.on('load', () => {
+                    this.terrainMap.resize();
                     this.terrainMap.addSource('contours', {
                         type: 'vector',
                         url: 'https://api.maptiler.com/tiles/contours/tiles.json?key=get_your_own_OpIi9ZULNHzrESv6T2vL',
@@ -976,10 +1021,17 @@ function lotApp() {
                     },
                 });
 
+                requestAnimationFrame(() => {
+                    if (this.yandexMap) {
+                        this.yandexMap.resize();
+                    }
+                });
+
                 this.yandexMap.addControl(new maplibregl.NavigationControl(), 'top-right');
                 this.yandexMap.addControl(new maplibregl.FullscreenControl(), 'top-right');
 
                 this.yandexMap.on('load', () => {
+                    this.yandexMap.resize();
                     if (polygon && polygon.coordinates) {
                         this.drawPolygon(this.yandexMap, polygon.coordinates, 'yandex-polygon');
                     }
@@ -1030,10 +1082,17 @@ function lotApp() {
                     },
                 });
 
+                requestAnimationFrame(() => {
+                    if (this.nspdMap) {
+                        this.nspdMap.resize();
+                    }
+                });
+
                 this.nspdMap.addControl(new maplibregl.NavigationControl(), 'top-right');
                 this.nspdMap.addControl(new maplibregl.FullscreenControl(), 'top-right');
 
                 this.nspdMap.on('load', () => {
+                    this.nspdMap.resize();
                     this.applyNspdBaseLayer();
                     if (polygon && polygon.coordinates) {
                         this.drawPolygon(this.nspdMap, polygon.coordinates, 'nspd-polygon');
@@ -1313,11 +1372,166 @@ function lotApp() {
             return 'https://torgi.gov.ru/new/file-store/v1/' + doc.fileId;
         },
 
+        _isOfficeFile(doc) {
+            return ['docx', 'doc', 'xlsx', 'xls', 'pptx', 'ppt', 'odt', 'ods', 'odp', 'rtf', 'csv', 'txt'].includes(this._getFileExt(doc));
+        },
+
+        openImagePreview(doc) {
+            this.previewImageUrl = '/api/image/' + doc.fileId;
+            this.previewImageName = doc.fileName;
+        },
+
+        formatBytes(bytes) {
+            if (bytes === null || bytes === undefined) {
+                return '';
+            }
+            if (bytes < 1024) {
+                return bytes + ' Б';
+            }
+            const units = ['КБ', 'МБ', 'ГБ'];
+            let value = bytes / 1024;
+            let unit = 0;
+            while (value >= 1024 && unit < units.length - 1) {
+                value /= 1024;
+                unit++;
+            }
+            return value.toLocaleString('ru-RU', { maximumFractionDigits: 1 }) + ' ' + units[unit];
+        },
+
+        onDownloadFinished(data) {
+            const idx = this.downloads.findIndex(d => d.id === data.id);
+            if (idx === -1) {
+                return;
+            }
+            const id = data.id;
+            if (data.ok) {
+                this.downloads[idx].status = 'done';
+                this.downloads[idx].path = data.path || null;
+                this.downloads[idx].sizeText = 'Файл сохранён';
+                setTimeout(() => { this.downloads = this.downloads.filter(d => d.id !== id); }, 20000);
+            } else {
+                this.downloads[idx].status = 'error';
+                this.downloads[idx].error = data.error || 'Не удалось сохранить файл';
+                setTimeout(() => { this.downloads = this.downloads.filter(d => d.id !== id); }, 6000);
+            }
+        },
+
+        openSavedFile(id) {
+            const dl = this.downloads.find(d => d.id === id);
+            if (!dl || !dl.path) {
+                return;
+            }
+            if (window.parent && window.parent !== window) {
+                window.parent.postMessage({ type: 'open-file', path: dl.path }, '*');
+            }
+        },
+
+        openSavedFolder(id) {
+            const dl = this.downloads.find(d => d.id === id);
+            if (!dl || !dl.path) {
+                return;
+            }
+            if (window.parent && window.parent !== window) {
+                window.parent.postMessage({ type: 'open-folder', path: dl.path }, '*');
+            }
+        },
+
+        async downloadDoc(doc) {
+            const url = this.getDownloadUrl(doc);
+
+            if (!window.parent || window.parent === window) {
+                window.location.href = url;
+                return;
+            }
+
+            const id = 'dl-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+            const name = doc.fileName || 'document';
+            this.downloads.push({
+                id,
+                name,
+                loaded: 0,
+                total: null,
+                sizeText: '',
+                status: 'downloading',
+                error: null,
+            });
+            const update = (patch) => {
+                const idx = this.downloads.findIndex(d => d.id === id);
+                if (idx !== -1) {
+                    Object.assign(this.downloads[idx], patch);
+                }
+            };
+
+            try {
+                const response = await fetch(url);
+                if (!response.ok) {
+                    throw new Error('HTTP ' + response.status);
+                }
+                const totalHeader = response.headers.get('Content-Length');
+                const total = totalHeader && !isNaN(parseInt(totalHeader, 10)) ? parseInt(totalHeader, 10) : null;
+                update({ total });
+
+                let bytes;
+                if (response.body && response.body.getReader) {
+                    const reader = response.body.getReader();
+                    const chunks = [];
+                    let loaded = 0;
+                    for (;;) {
+                        const { done, value } = await reader.read();
+                        if (done) {
+                            break;
+                        }
+                        chunks.push(value);
+                        loaded += value.length;
+                        update({
+                            loaded,
+                            sizeText: total
+                                ? this.formatBytes(loaded) + ' из ' + this.formatBytes(total)
+                                : this.formatBytes(loaded),
+                        });
+                    }
+                    bytes = new Uint8Array(loaded);
+                    let offset = 0;
+                    for (const chunk of chunks) {
+                        bytes.set(chunk, offset);
+                        offset += chunk.length;
+                    }
+                } else {
+                    bytes = new Uint8Array(await response.arrayBuffer());
+                    update({ loaded: bytes.length, sizeText: this.formatBytes(bytes.length) });
+                }
+
+                update({
+                    loaded: bytes.length,
+                    status: 'saving',
+                    sizeText: this.formatBytes(bytes.length),
+                });
+
+                let binary = '';
+                const chunkSize = 0x8000;
+                for (let i = 0; i < bytes.length; i += chunkSize) {
+                    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
+                }
+                window.parent.postMessage({
+                    type: 'save-file',
+                    id,
+                    name,
+                    data: btoa(binary),
+                }, '*');
+            } catch (e) {
+                console.error('Download failed', e);
+                update({ status: 'error', error: 'Не удалось скачать файл' });
+                setTimeout(() => { this.downloads = this.downloads.filter(d => d.id !== id); }, 6000);
+            }
+        },
+
         handleFileClick(doc) {
             if (this._isArchiveFile(doc)) {
-                window.location.href = this._getDirectTorgiUrl(doc);
+                this.downloadDoc(doc);
             } else if (this._isImageFile(doc)) {
-                window.open('/api/image/' + doc.fileId, '_blank');
+                this.openImagePreview(doc);
+            } else if (this._isOfficeFile(doc) && !this.libreOfficeAvailable) {
+                this.downloadDoc(doc);
             } else {
                 this.openDocPreview(doc);
             }

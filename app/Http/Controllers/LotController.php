@@ -10,6 +10,7 @@ use App\NspdService;
 use App\TorgiService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\View\View;
@@ -38,7 +39,9 @@ class LotController extends Controller
             ];
         }
 
-        return view('lots.index', compact('etps', 'yandexApiKey', 'nspdBaseLayers'));
+        $libreOfficeAvailable = $this->documentService->isLibreOfficeAvailable();
+
+        return view('lots.index', compact('etps', 'yandexApiKey', 'nspdBaseLayers', 'libreOfficeAvailable'));
     }
 
     public function fetchLots(Request $request): JsonResponse
@@ -528,6 +531,10 @@ class LotController extends Controller
         $fileId = $request->input('file_id');
         $fileName = $request->input('file_name');
 
+        if ($this->documentService->isOfficeDocument($fileName) && ! $this->documentService->isLibreOfficeAvailable()) {
+            abort(409, 'Для просмотра документа нужен LibreOffice');
+        }
+
         $filePath = $this->documentService->getFileForPreview($fileId, $fileName);
 
         if (! $filePath || ! file_exists($filePath)) {
@@ -546,7 +553,7 @@ class LotController extends Controller
     }
 
     /**
-     * Download a file — proxied from torgi.gov.ru with caching.
+     * Download the original file — proxied from torgi.gov.ru with caching.
      */
     public function downloadFile(Request $request): StreamedResponse
     {
@@ -558,20 +565,69 @@ class LotController extends Controller
         $fileId = $request->input('file_id');
         $fileName = $request->input('file_name') ?? 'document';
 
-        $filePath = $this->documentService->getFileForPreview($fileId, $fileName);
+        $source = $this->documentService->getOriginalFileSource($fileId, $fileName);
 
-        if (! $filePath || ! file_exists($filePath)) {
+        if (! $source) {
             abort(404, 'Файл не найден');
         }
 
-        $mimeType = $this->documentService->getMimeType($filePath);
+        if ($source['path'] !== null) {
+            $filePath = $source['path'];
+            $headers = ['Content-Type' => $source['mime']];
+            if ($source['size'] !== null) {
+                $headers['Content-Length'] = (string) $source['size'];
+            }
 
-        return response()->stream(function () use ($filePath) {
-            readfile($filePath);
-        }, 200, [
-            'Content-Type' => $mimeType,
-            'Content-Disposition' => 'attachment; filename="'.$fileName.'"',
-        ]);
+            return response()->streamDownload(function () use ($filePath) {
+                readfile($filePath);
+            }, $fileName, $headers);
+        }
+
+        $headers = ['Content-Type' => $source['mime']];
+        if ($source['size'] !== null) {
+            $headers['Content-Length'] = (string) $source['size'];
+        }
+
+        return response()->streamDownload(function () use ($source) {
+            $stream = $source['stream'];
+            $cachePath = $source['cache_path'];
+            $tmpPath = $cachePath.'.part';
+            $out = null;
+
+            if ($cachePath !== null) {
+                File::makeDirectory(dirname($cachePath), 0755, true, true);
+                $out = @fopen($tmpPath, 'wb');
+            }
+
+            try {
+                while (! $stream->eof()) {
+                    $chunk = $stream->read(65536);
+                    if ($chunk === '') {
+                        continue;
+                    }
+                    if (is_resource($out)) {
+                        fwrite($out, $chunk);
+                    }
+                    echo $chunk;
+                    if (ob_get_level() > 0) {
+                        @ob_flush();
+                    }
+                    @flush();
+                }
+            } finally {
+                if (is_resource($out)) {
+                    fclose($out);
+                }
+                $stream->close();
+                if ($cachePath !== null && is_file($tmpPath)) {
+                    if (filesize($tmpPath) > 0) {
+                        @rename($tmpPath, $cachePath);
+                    } else {
+                        @unlink($tmpPath);
+                    }
+                }
+            }
+        }, $fileName, $headers);
     }
 
     /**

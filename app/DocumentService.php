@@ -5,6 +5,7 @@ namespace App;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Psr\Http\Message\StreamInterface;
 
 class DocumentService
 {
@@ -18,6 +19,18 @@ class DocumentService
         'docx', 'doc', 'xlsx', 'xls', 'pptx', 'ppt',
         'odt', 'ods', 'odp', 'rtf', 'csv', 'txt',
     ];
+
+    private ?string $libreOfficeBinary = null;
+
+    private bool $libreOfficeResolved = false;
+
+    /**
+     * Check whether LibreOffice is installed and available for conversions.
+     */
+    public function isLibreOfficeAvailable(): bool
+    {
+        return $this->resolveLibreOfficeBinary() !== null;
+    }
 
     /**
      * Get a file for preview — returns local PDF path if available,
@@ -45,7 +58,11 @@ class DocumentService
         }
 
         // 3. Check if it's an office document that needs conversion
-        if (in_array($ext, self::OFFICE_EXTENSIONS)) {
+        if (in_array($ext, self::OFFICE_EXTENSIONS, true)) {
+            if (! $this->isLibreOfficeAvailable()) {
+                return null;
+            }
+
             // Return cached original if we already converted it
             if (File::exists($cachedOriginal)) {
                 // Re-convert only if PDF doesn't exist
@@ -67,6 +84,71 @@ class DocumentService
 
         // 4. Non-office file — just download and serve
         return $this->downloadAndCache($fileId, $fileName);
+    }
+
+    /**
+     * Get the original file (without conversion), downloading it if needed.
+     */
+    public function getOriginalFile(string $fileId, string $fileName): ?string
+    {
+        return $this->downloadAndCache($fileId, $fileName);
+    }
+
+    /**
+     * Get a source for streaming an original file to the client.
+     * Returns a cached local file when it exists, otherwise opens a remote stream from torgi.
+     *
+     * @return array{path: ?string, stream: ?StreamInterface, size: ?int, mime: string, cache_path: ?string}|null
+     */
+    public function getOriginalFileSource(string $fileId, string $fileName): ?array
+    {
+        $storagePath = $this->getStoragePath();
+        $ext = strtolower(pathinfo($fileName, PATHINFO_EXTENSION));
+        $localPath = $storagePath.'/'.$fileId.'.'.$ext;
+
+        if (File::exists($localPath)) {
+            return [
+                'path' => $localPath,
+                'stream' => null,
+                'size' => filesize($localPath) ?: null,
+                'mime' => $this->getMimeType($localPath),
+                'cache_path' => null,
+            ];
+        }
+
+        try {
+            $response = Http::withOptions(['stream' => true, 'verify' => false])
+                ->timeout(0)
+                ->connectTimeout(30)
+                ->get(self::TORGİ_FILE_URL.$fileId);
+
+            if ($response->failed()) {
+                Log::error('Document download failed', [
+                    'file_id' => $fileId,
+                    'status' => $response->status(),
+                ]);
+
+                return null;
+            }
+
+            $contentLength = $response->header('Content-Length');
+            $contentType = $response->header('Content-Type');
+
+            return [
+                'path' => null,
+                'stream' => $response->toPsrResponse()->getBody(),
+                'size' => is_numeric($contentLength) ? (int) $contentLength : null,
+                'mime' => $contentType !== '' ? $contentType : 'application/octet-stream',
+                'cache_path' => $localPath,
+            ];
+        } catch (\Exception $e) {
+            Log::error('Document download exception', [
+                'file_id' => $fileId,
+                'message' => $e->getMessage(),
+            ]);
+
+            return null;
+        }
     }
 
     /**
@@ -162,15 +244,113 @@ class DocumentService
     }
 
     /**
+     * Find the LibreOffice executable if it is installed.
+     */
+    private function resolveLibreOfficeBinary(): ?string
+    {
+        if ($this->libreOfficeResolved) {
+            return $this->libreOfficeBinary;
+        }
+
+        $this->libreOfficeResolved = true;
+        $candidates = [];
+
+        if (PHP_OS_FAMILY === 'Windows') {
+            foreach (['ProgramFiles', 'ProgramFiles(x86)', 'LOCALAPPDATA'] as $envName) {
+                $base = getenv($envName);
+                if (! $base) {
+                    continue;
+                }
+                $candidates[] = $base.'\\LibreOffice\\program\\soffice.exe';
+                if ($envName === 'LOCALAPPDATA') {
+                    $candidates[] = $base.'\\Programs\\LibreOffice\\program\\soffice.exe';
+                }
+            }
+
+            $found = $this->findBinaryInPath('where libreoffice 2>NUL');
+            if ($found !== null) {
+                $candidates[] = $found;
+            }
+            $found = $this->findBinaryInPath('where soffice 2>NUL');
+            if ($found !== null) {
+                $candidates[] = $found;
+            }
+        } else {
+            $candidates = [
+                '/usr/bin/libreoffice',
+                '/usr/local/bin/libreoffice',
+                '/usr/bin/soffice',
+                '/usr/local/bin/soffice',
+                '/snap/bin/libreoffice',
+                '/opt/libreoffice/program/soffice',
+                '/usr/lib/libreoffice/program/soffice',
+            ];
+
+            foreach (['libreoffice', 'soffice'] as $name) {
+                $found = $this->findBinaryInPath('command -v '.$name.' 2>/dev/null');
+                if ($found !== null) {
+                    $candidates[] = $found;
+                }
+            }
+        }
+
+        foreach ($candidates as $candidate) {
+            if (PHP_OS_FAMILY === 'Windows') {
+                if (is_file($candidate)) {
+                    $this->libreOfficeBinary = $candidate;
+
+                    return $this->libreOfficeBinary;
+                }
+            } elseif (is_file($candidate) && is_executable($candidate)) {
+                $this->libreOfficeBinary = $candidate;
+
+                return $this->libreOfficeBinary;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Run a lookup command and return the first non-empty output line.
+     */
+    private function findBinaryInPath(string $command): ?string
+    {
+        if (! function_exists('exec')) {
+            return null;
+        }
+
+        $output = [];
+        $returnCode = 1;
+        exec($command, $output, $returnCode);
+
+        foreach ($output as $line) {
+            $line = trim($line);
+            if ($line !== '') {
+                return $line;
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * Convert an office document to PDF using LibreOffice headless.
      */
     private function convertToPdf(string $inputPath, string $outputPdfPath): bool
     {
+        $binary = $this->resolveLibreOfficeBinary();
+
+        if ($binary === null) {
+            return false;
+        }
+
         $outputDir = pathinfo($outputPdfPath, PATHINFO_DIRNAME);
 
         try {
             $command = sprintf(
-                'libreoffice --headless --norestore --convert-to pdf --outdir %s %s 2>&1',
+                '%s --headless --norestore --convert-to pdf --outdir %s %s 2>&1',
+                escapeshellarg($binary),
                 escapeshellarg($outputDir),
                 escapeshellarg($inputPath),
             );

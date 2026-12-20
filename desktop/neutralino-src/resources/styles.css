@@ -1,0 +1,14 @@
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; font-family: "Segoe UI", Roboto, Arial, sans-serif; background: #0f172a; color: #e2e8f0; overflow: hidden; }
+#splash { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%); }
+.card { text-align: center; padding: 40px 56px; border-radius: 16px; background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.08); box-shadow: 0 20px 60px rgba(0, 0, 0, 0.4); min-width: 360px; }
+.logo { font-size: 32px; font-weight: 700; letter-spacing: 0.5px; color: #38bdf8; }
+.subtitle { margin-top: 6px; font-size: 14px; color: #94a3b8; }
+.status { margin-top: 28px; font-size: 15px; color: #cbd5e1; }
+.spinner { margin: 22px auto 0; width: 34px; height: 34px; border: 3px solid rgba(56, 189, 248, 0.2); border-top-color: #38bdf8; border-radius: 50%; animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.error { margin-top: 20px; color: #fca5a5; font-size: 14px; }
+.error button { margin-top: 16px; padding: 8px 22px; border: none; border-radius: 8px; background: #38bdf8; color: #0f172a; font-size: 14px; font-weight: 600; cursor: pointer; }
+.error button:hover { background: #7dd3fc; }
+.hidden { display: none !important; }
+#app-frame { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; background: #fff; }
